@@ -4,7 +4,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from asyncpg.exceptions import UniqueViolationError
-from datetime import datetime, timezone
+from datetime import datetime
 from decimal import Decimal
 import models, schemas
 

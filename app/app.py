@@ -1,10 +1,10 @@
 # app.py
-from fastapi import FastAPI, Header, Depends, HTTPException, status
+from fastapi import FastAPI, Depends
 from typing import Annotated
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lifespan import lifespan
-from database import AsyncSessionLocal, engine, Base
+
 import models, schemas
 from dependencies import get_db_session
 from decimal import Decimal

@@ -3,51 +3,39 @@ from sqlalchemy import select
 from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from asyncpg.exceptions import UniqueViolationError
-from datetime import datetime
-from decimal import Decimal
-import models, schemas
 
-async def add_item(
-        session: AsyncSession,
-        orm_model: type[models.Adv],
-        item_data: schemas.CreateAdvRequest
+from datetime import datetime, UTC, timedelta
+from decimal import Decimal
+
+from starlette.concurrency import run_in_threadpool
+from uuid import uuid4
+
+import models, schemas
+import bcrypt
+
+async def create_advertisement(
+    session: AsyncSession,
+    item_data: schemas.CreateAdvRequest,
+    owner_id: int,
 ) -> models.Adv:
     '''
-    Универсальная функция для добавления записи в БД
+    Создает объявление и привязывает его к владельцу
     '''
-
-    new_item = orm_model(**item_data.model_dump())
+    new_item = models.Adv(**item_data.model_dump(), user_id=owner_id)
     session.add(new_item)
-    try:
-        await session.commit()
-        await session.refresh(new_item)
-        return new_item
-    except IntegrityError as e:
-        await session.rollback()
-        # Проверяем является ли ошибка нарушением универсальности
-        if isinstance(e.orig, UniqueViolationError) and e.orig.pgcode == '23305':
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Item with such data already exists."
-            )
-        else:
-            # Если это другая ошибка целостности, прописываем ее дальше
-            raise e
-
+    await session.commit()
+    return new_item
 
 async def get_item(
-        session: AsyncSession,
-        orm_model: type[models.Adv],
-        item_id: int
-) -> models.Adv:
+    session: AsyncSession,
+    orm_model,
+    item_id: int,
+):
     '''
-    Получет запись по ID или выброс 404
+    Ищет запись по ID, если ее нет — 404
     '''
-    stmt = select(orm_model).where(orm_model.id == item_id)
-    result = await session.execute(stmt)
-    item = result.scalar_one_or_none()
-    if not item:
+    item = await session.get(orm_model, item_id)
+    if item is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f'{orm_model.__name__} with id {item_id} not found.'
@@ -56,9 +44,8 @@ async def get_item(
     return item
 
 
-async def get_item_lst(
+async def list_advertisements(
     session: AsyncSession,
-    orm_model: type[models.Adv],
     *,
     id: int | None = None,
     title: str | None = None,
@@ -74,40 +61,47 @@ async def get_item_lst(
 
     # поиск str.
     for column, value in (
-        (orm_model.title, title),
-        (orm_model.description, description),
-        (orm_model.author, author),
+        (models.Adv.title, title),
+        (models.Adv.description, description),
+        (models.Adv.author, author),
     ):
         if value is not None:
             conditions.append(column.icontains(value, autoescape=True))
 
     # поиск int, dec.
     for column, value in (
-        (orm_model.id, id),
-        (orm_model.price, price),
-        (orm_model.created_at, created_at),
+        (models.Adv.id, id),
+        (models.Adv.price, price),
+        (models.Adv.created_at, created_at),
     ):
         if value is not None:
             conditions.append(column == value)
 
-    stmt = select(orm_model).where(*conditions)
+    stmt = select(models.Adv).where(*conditions)
     result = await session.execute(stmt)
 
     return result.scalars().all()
 
 
+def check_owner_or_admin(user: models.User, owner_id: int | None) -> None:
+    '''
+    Проверяет, что юзер — владелец или админ
+    '''
+    if user.role != 'admin' and user.id != owner_id:
+        raise HTTPException(403, 'Недостаточно прав')
 
-async def update_item(
-        session: AsyncSession,
-        orm_model: type[models.Adv],
-        item_id: int,
-        update_data: schemas.UpdateAdvRequest
+
+async def update_advertisement(
+    session: AsyncSession,
+    item_id: int,
+    update_data: schemas.UpdateAdvRequest,
+    current_user: models.User,
 ) -> models.Adv:
     '''
     Обновляет запись
     '''
-
-    item = await get_item(session, orm_model, item_id)
+    item = await get_item(session, models.Adv, item_id)
+    check_owner_or_admin(current_user, item.user_id)
 
     update_dict = update_data.model_dump(exclude_unset=True)
 
@@ -120,14 +114,134 @@ async def update_item(
     return item
 
 
-async def delete_item(
-        session: AsyncSession,
-        orm_model: type[models.Adv],
-        item_id: int
+async def delete_advertisement(
+    session: AsyncSession,
+    item_id: int,
+    current_user: models.User,
 ) -> None:
     '''
     Удаляет запись по ID
     '''
-    item = await get_item(session, orm_model, item_id)
+    item = await get_item(session, models.Adv, item_id)
+    check_owner_or_admin(current_user, item.user_id)
+    
     await session.delete(item)
     await session.commit()
+
+
+# User & token
+def hash_password(password: str) -> str:
+    '''
+    Хеширует пароль перед сохранением
+    '''
+    salt = bcrypt.gensalt()
+    hashed = bcrypt.hashpw(password.encode(), salt)
+    return hashed.decode()
+
+
+def check_password(password: str, hashed_password: str) -> bool:
+    '''
+    Проверяет пароль по сохраненному хешу
+    '''
+    encoded = password.encode()
+    if len(encoded) > 72:
+        return False
+    return bcrypt.checkpw(encoded, hashed_password.encode())
+
+
+async def save_user(session: AsyncSession) -> None:
+    '''
+    Сохраняет юзера, если имя занято — 409
+    '''
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+
+        if getattr(exc.orig, "sqlstate", None) == "23505":
+            raise HTTPException(409, "Имя пользователя уже занято") from exc
+        raise
+
+
+async def create_user(
+    session: AsyncSession,
+    data: schemas.CreateUserRequest,
+) -> models.User:
+    '''
+    Создает юзера
+    '''
+    user = models.User(
+        username=data.username,
+        password_hash=await run_in_threadpool(hash_password, data.password),
+    )
+    session.add(user)
+
+    await save_user(session)
+
+    return user
+
+
+async def update_user(
+    session: AsyncSession,
+    user_id: int,
+    data: schemas.UpdateUserRequest,
+    current_user: models.User,
+) -> models.User:
+    '''
+    Апдейт юзера
+    '''
+    check_owner_or_admin(current_user, user_id)
+    user = await get_item(session, models.User, user_id)
+
+    if data.username is not None:
+        user.username = data.username
+    if data.password is not None:
+        user.password_hash = await run_in_threadpool(hash_password, data.password)
+
+    await save_user(session)
+
+    return user
+
+
+async def delete_user(
+    session: AsyncSession,
+    user_id: int,
+    current_user: models.User,
+) -> None:
+    '''
+    Удаляет юзера по ID
+    '''
+    check_owner_or_admin(current_user, user_id)
+    user = await get_item(session, models.User, user_id)
+    
+    await session.delete(user)
+    await session.commit()
+
+
+async def login_user(
+    session: AsyncSession,
+    data: schemas.LoginRequest,
+) -> models.Token:
+    '''
+    Логинимся
+    '''
+    user = await session.scalar(
+        select(models.User).where(models.User.username == data.username)
+    )
+
+    if user is None:
+        raise HTTPException(401, "Неверное имя пользователя или пароль")
+
+    if not await run_in_threadpool(check_password, data.password, user.password_hash):
+        raise HTTPException(401, "Неверное имя пользователя или пароль")
+
+    token = models.Token(
+        token=uuid4(),
+        user_id=user.id,
+        expires_at=datetime.now(UTC) + timedelta(hours=48),
+    )
+    session.add(token)
+    await session.commit()
+    
+    return token
+

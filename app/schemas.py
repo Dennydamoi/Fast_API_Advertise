@@ -1,7 +1,9 @@
 # app/schemas.py
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, field_validator, ConfigDict, Field
 from typing import Optional
 from decimal import Decimal
+
+from uuid import UUID
 
 class CreateAdvRequest(BaseModel):
     title: str
@@ -48,3 +50,56 @@ class UpdateAdvResponse(BaseModel):
 class OKResponse(BaseModel):
     message: str = "OK"
 
+
+def validate_password(value: str | None) -> str:
+    if value is None:
+        raise ValueError("Поле нельзя передавать как null")
+    if len(value.encode("utf-8")) > 72:
+        raise ValueError("Пароль длиннее 72 байт")
+    return value
+
+
+class CreateUserRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    username: str = Field(min_length=1, max_length=200)
+    password: str = Field(min_length=1)
+
+    @field_validator("password")
+    @classmethod
+    def check_password(cls, value: str) -> str:
+        return validate_password(value)
+
+
+class UpdateUserRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    username: str | None = Field(default=None, min_length=1, max_length=200)
+    password: str | None = Field(default=None, min_length=1)
+
+    @field_validator("username")
+    @classmethod
+    def reject_null(cls, value):
+        if value is None:
+            raise ValueError("Поле нельзя передавать как null")
+        return value
+
+    @field_validator("password")
+    @classmethod
+    def check_password(cls, value: str | None) -> str:
+        return validate_password(value)
+
+class CreateUserResponse(BaseModel):
+    id: int
+
+class GetUserResponse(BaseModel):
+    username: str
+    id: int
+    role: str
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+class LoginResponse(BaseModel):
+    token: UUID

@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, Asyn
 from config import config
 
 # create engine
-engine = create_async_engine(config.DATABASE_URL, echo=True)
+engine = create_async_engine(config.DATABASE_URL)
 
 #create fabric sessions expire_on_commit=False что бы можно было работать с объектаи после комиттов
 AsyncSessionLocal = async_sessionmaker(

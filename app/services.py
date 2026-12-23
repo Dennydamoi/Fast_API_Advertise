@@ -41,7 +41,7 @@ async def get_item(
     item_id: int,
 ):
     '''
-    Ищет запись по ID, если ее нет — 404
+    Ищет запись по ID. Если записи нет, выдаёт 404.
     '''
     item = await session.get(orm_model, item_id)
     if item is None:
@@ -73,7 +73,7 @@ async def list_advertisements(
 
     conditions = []
 
-    # поиск str.
+    # Поиск по подстроке без учёта регистра
     for column, value in (
         (models.Advertisement.title, title),
         (models.Advertisement.description, description),
@@ -82,7 +82,7 @@ async def list_advertisements(
         if value is not None:
             conditions.append(column.icontains(value, autoescape=True))
 
-    # поиск int, dec.
+    # Точное совпадение
     for column, value in (
         (models.Advertisement.id, id),
         (models.Advertisement.price, price),
@@ -104,7 +104,7 @@ async def list_advertisements(
 
 def check_owner_or_admin(user: models.User, owner_id: int | None) -> None:
     '''
-    Проверяет, что юзер — владелец или админ
+    Разрешает действие владельцу и админу.
     '''
     if user.role != 'admin' and user.id != owner_id:
         raise HTTPException(403, 'Недостаточно прав')
@@ -170,7 +170,7 @@ def check_password(password: str, hashed_password: str) -> bool:
 
 async def save_user(session: AsyncSession) -> None:
     '''
-    Сохраняет юзера, если имя занято — 409
+    Сохраняет юзера. Если имя занято, выдаёт 409.
     '''
     try:
         await session.commit()

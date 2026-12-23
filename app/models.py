@@ -21,7 +21,7 @@ class Advertisement(Base):
 
 
     def to_dict(self):
-        '''Вспомогательный метод для преобразавание ORM объекта в словарь'''
+        '''Возвращает поля объявления в виде словаря.'''
         return {
             "id": self.id,
             "title": self.title,

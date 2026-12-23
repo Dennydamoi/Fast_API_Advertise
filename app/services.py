@@ -3,16 +3,16 @@ from sqlalchemy import select
 from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from asyncpg.exceptions import UniqueViolationError
+
 from datetime import datetime
 from decimal import Decimal
 import models, schemas
 
 async def add_item(
         session: AsyncSession,
-        orm_model: type[models.Adv],
-        item_data: schemas.CreateAdvRequest
-) -> models.Adv:
+        orm_model: type[models.Advertisement],
+        item_data: schemas.CreateAdvertisementRequest
+) -> models.Advertisement:
     '''
     Универсальная функция для добавления записи в БД
     '''
@@ -21,26 +21,24 @@ async def add_item(
     session.add(new_item)
     try:
         await session.commit()
-        await session.refresh(new_item)
-        return new_item
-    except IntegrityError as e:
+    except IntegrityError as exc:
         await session.rollback()
-        # Проверяем является ли ошибка нарушением универсальности
-        if isinstance(e.orig, UniqueViolationError) and e.orig.pgcode == '23305':
+        if getattr(exc.orig, 'sqlstate', None) == '23505':
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Item with such data already exists."
-            )
-        else:
-            # Если это другая ошибка целостности, прописываем ее дальше
-            raise e
+            ) from exc
+        raise
+
+    await session.refresh(new_item)
+    return new_item
 
 
 async def get_item(
         session: AsyncSession,
-        orm_model: type[models.Adv],
+        orm_model: type[models.Advertisement],
         item_id: int
-) -> models.Adv:
+) -> models.Advertisement:
     '''
     Получет запись по ID или выброс 404
     '''
@@ -58,7 +56,7 @@ async def get_item(
 
 async def get_item_lst(
     session: AsyncSession,
-    orm_model: type[models.Adv],
+    orm_model: type[models.Advertisement],
     *,
     id: int | None = None,
     title: str | None = None,
@@ -66,10 +64,15 @@ async def get_item_lst(
     description: str | None = None,
     author: str | None = None,
     created_at: datetime | None = None,
+    created_from: datetime | None = None,
+    created_to: datetime | None = None,
 ):
     '''
     Поиск по полям
     '''
+    if created_from is not None and created_to is not None and created_from >= created_to:
+        raise HTTPException(422, 'created_from должен быть раньше created_to')
+
     conditions = []
 
     # поиск str.
@@ -90,6 +93,11 @@ async def get_item_lst(
         if value is not None:
             conditions.append(column == value)
 
+    if created_from is not None:
+        conditions.append(orm_model.created_at >= created_from)
+    if created_to is not None:
+        conditions.append(orm_model.created_at < created_to)
+
     stmt = select(orm_model).where(*conditions)
     result = await session.execute(stmt)
 
@@ -99,10 +107,10 @@ async def get_item_lst(
 
 async def update_item(
         session: AsyncSession,
-        orm_model: type[models.Adv],
+        orm_model: type[models.Advertisement],
         item_id: int,
-        update_data: schemas.UpdateAdvRequest
-) -> models.Adv:
+        update_data: schemas.UpdateAdvertisementRequest
+) -> models.Advertisement:
     '''
     Обновляет запись
     '''
@@ -122,7 +130,7 @@ async def update_item(
 
 async def delete_item(
         session: AsyncSession,
-        orm_model: type[models.Adv],
+        orm_model: type[models.Advertisement],
         item_id: int
 ) -> None:
     '''

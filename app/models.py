@@ -1,16 +1,20 @@
 # app/models.py
-from sqlalchemy import Column, Integer, String, DateTime, Numeric, func
+from datetime import datetime
+from decimal import Decimal
+
+from sqlalchemy import DateTime, Numeric, String, func
+from sqlalchemy.orm import Mapped, mapped_column
 from database import Base
 
-class Adv(Base):
+class Advertisement(Base):
     __tablename__ = "advertisements"
 
-    id = Column(Integer, primary_key=True, index=True)
-    title = Column(String(200), nullable=False)
-    price = Column(Numeric(10,2), nullable=False)
-    description = Column(String(200), nullable=True)
-    author = Column(String(200), nullable=False)
-    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    price: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    description: Mapped[str | None] = mapped_column(String(200))
+    author: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
     def to_dict(self):

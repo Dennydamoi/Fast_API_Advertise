@@ -15,15 +15,24 @@ import bcrypt
 
 async def create_advertisement(
     session: AsyncSession,
-    item_data: schemas.CreateAdvRequest,
+    item_data: schemas.CreateAdvertisementRequest,
     owner_id: int,
-) -> models.Adv:
+) -> models.Advertisement:
     '''
     Создает объявление и привязывает его к владельцу
     '''
-    new_item = models.Adv(**item_data.model_dump(), user_id=owner_id)
+    new_item = models.Advertisement(**item_data.model_dump(), user_id=owner_id)
     session.add(new_item)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        if getattr(exc.orig, 'sqlstate', None) == '23505':
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Item with such data already exists."
+            ) from exc
+        raise
     return new_item
 
 async def get_item(
@@ -53,31 +62,41 @@ async def list_advertisements(
     description: str | None = None,
     author: str | None = None,
     created_at: datetime | None = None,
+    created_from: datetime | None = None,
+    created_to: datetime | None = None,
 ):
     '''
     Поиск по полям
     '''
+    if created_from is not None and created_to is not None and created_from >= created_to:
+        raise HTTPException(422, 'created_from должен быть раньше created_to')
+
     conditions = []
 
     # поиск str.
     for column, value in (
-        (models.Adv.title, title),
-        (models.Adv.description, description),
-        (models.Adv.author, author),
+        (models.Advertisement.title, title),
+        (models.Advertisement.description, description),
+        (models.Advertisement.author, author),
     ):
         if value is not None:
             conditions.append(column.icontains(value, autoescape=True))
 
     # поиск int, dec.
     for column, value in (
-        (models.Adv.id, id),
-        (models.Adv.price, price),
-        (models.Adv.created_at, created_at),
+        (models.Advertisement.id, id),
+        (models.Advertisement.price, price),
+        (models.Advertisement.created_at, created_at),
     ):
         if value is not None:
             conditions.append(column == value)
 
-    stmt = select(models.Adv).where(*conditions)
+    if created_from is not None:
+        conditions.append(models.Advertisement.created_at >= created_from)
+    if created_to is not None:
+        conditions.append(models.Advertisement.created_at < created_to)
+
+    stmt = select(models.Advertisement).where(*conditions)
     result = await session.execute(stmt)
 
     return result.scalars().all()
@@ -94,13 +113,13 @@ def check_owner_or_admin(user: models.User, owner_id: int | None) -> None:
 async def update_advertisement(
     session: AsyncSession,
     item_id: int,
-    update_data: schemas.UpdateAdvRequest,
+    update_data: schemas.UpdateAdvertisementRequest,
     current_user: models.User,
-) -> models.Adv:
+) -> models.Advertisement:
     '''
     Обновляет запись
     '''
-    item = await get_item(session, models.Adv, item_id)
+    item = await get_item(session, models.Advertisement, item_id)
     check_owner_or_admin(current_user, item.user_id)
 
     update_dict = update_data.model_dump(exclude_unset=True)
@@ -122,7 +141,7 @@ async def delete_advertisement(
     '''
     Удаляет запись по ID
     '''
-    item = await get_item(session, models.Adv, item_id)
+    item = await get_item(session, models.Advertisement, item_id)
     check_owner_or_admin(current_user, item.user_id)
     
     await session.delete(item)

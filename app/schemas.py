@@ -5,16 +5,18 @@ from decimal import Decimal
 
 from uuid import UUID
 
-class CreateAdvRequest(BaseModel):
-    title: str
-    price: Decimal
-    description: str
-    author: str
+class CreateAdvertisementRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
-class CreateAdvResponse(BaseModel):
+    title: str = Field(max_length=200)
+    price: Decimal = Field(max_digits=10, decimal_places=2)
+    description: str = Field(max_length=200)
+    author: str = Field(max_length=200)
+
+class CreateAdvertisementResponse(BaseModel):
     id: int
 
-class GetAdvResponse(BaseModel):
+class GetAdvertisementResponse(BaseModel):
     id: int
     title: str
     price: Decimal
@@ -22,24 +24,23 @@ class GetAdvResponse(BaseModel):
     author: str
     created_at: Optional[str] = None
 
-class UpdateAdvRequest(BaseModel):
-    title: Optional[str] = None
-    price: Optional[Decimal] = None
-    description: Optional[str] = None
+class UpdateAdvertisementRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
-    # В PATCH можно не присылать цену и заголовок — тогда оставляем их как есть.
-    # Если явно прислали null, отклоняем запрос сразу, а не ждём ошибки от БД.
-    # Описание не проверяем: его можно очистить через null.
-    # Можно было взять exclude_none=True, но он бы молча выкинул все null, и описание нельзя было бы очистить.
-    # |это вроде фиксит|
-    @field_validator("title", "price")
+    title: Optional[str] = Field(default=None, max_length=200)
+    price: Optional[Decimal] = Field(default=None, max_digits=10, decimal_places=2)
+    description: Optional[str] = Field(default=None, max_length=200)
+    author: Optional[str] = Field(default=None, max_length=200)
+
+    # Пропущенные поля не меняем. Очистить через null можно только описание.
+    @field_validator("title", "price", "author")
     @classmethod
     def reject_null(cls, value):
         if value is None:
             raise ValueError("Поле нельзя передавать как null")
         return value
 
-class UpdateAdvResponse(BaseModel):
+class UpdateAdvertisementResponse(BaseModel):
     id: int
     title: str
     price: Decimal

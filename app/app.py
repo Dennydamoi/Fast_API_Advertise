@@ -1,5 +1,7 @@
 # app.py
-from fastapi import FastAPI, Depends, HTTPException
+from fastapi import FastAPI, Depends, HTTPException, Path, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from typing import Annotated
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -30,41 +32,55 @@ app = FastAPI(
 # создаем тип для зависимости сессии
 SessionDep = Annotated[AsyncSession, Depends(get_db_session)]
 CurrentUserDep = Annotated[models.User, Depends(get_current_user)]
+MAX_ID = 2_147_483_647  # Максимум для PostgreSQL integer
+ItemId = Annotated[int, Path(ge=1, le=MAX_ID)]
 
 
-@app.post('/advertisement', response_model=schemas.CreateAdvResponse, summary='Create new Adv')
-async def create_Adv(
-    Adv_data: schemas.CreateAdvRequest,
+@app.exception_handler(RequestValidationError)
+async def validation_error(_request: Request, exc: RequestValidationError):
+    # Не возвращаем введенные данные: в них может быть пароль.
+    detail = [
+        {"loc": error["loc"], "msg": error["msg"], "type": error["type"]}
+        for error in exc.errors()
+    ]
+    return JSONResponse(status_code=422, content={"detail": detail})
+
+
+@app.post('/advertisement', response_model=schemas.CreateAdvertisementResponse, summary='Create advertisement')
+async def add_advertisement(
+    data: schemas.CreateAdvertisementRequest,
     session: SessionDep,
     current_user: CurrentUserDep
 ):
 
     # Используем сервисную функцию
-    new_Adv = await create_advertisement(session, Adv_data, current_user.id)
+    new_advertisement = await create_advertisement(session, data, current_user.id)
 
-    return schemas.CreateAdvResponse(id=new_Adv.id)
+    return schemas.CreateAdvertisementResponse(id=new_advertisement.id)
         
 
-@app.get('/advertisement/{advertisement_id}', response_model=schemas.GetAdvResponse, summary='Get an Adv item by ID')
-async def get_Adv(
-    advertisement_id: int,
+@app.get('/advertisement/{advertisement_id}', response_model=schemas.GetAdvertisementResponse, summary='Get advertisement by ID')
+async def get_advertisement(
+    advertisement_id: ItemId,
     session: SessionDep
 ):
-    Adv = await get_item(session, models.Adv, advertisement_id)
+    advertisement = await get_item(session, models.Advertisement, advertisement_id)
     # Преобразуем ORM модель в словарь и затем в Pydantic схему
     
-    return schemas.GetAdvResponse(**Adv.to_dict())
+    return schemas.GetAdvertisementResponse(**advertisement.to_dict())
 
 
-@app.get("/advertisement", response_model=list[schemas.GetAdvResponse], summary='Get list by columns')
-async def get_Adv_lst(
+@app.get("/advertisement", response_model=list[schemas.GetAdvertisementResponse], summary='Search advertisements')
+async def get_advertisement_list(
     session: SessionDep,
-    id: int | None = None,
+    id: int | None = Query(default=None, ge=1, le=MAX_ID),
     title: str | None = None,
     price: Decimal | None = None,
     description: str | None = None,
     author: str | None = None,
     created_at: AwareDatetime | None = None,
+    created_from: AwareDatetime | None = None,
+    created_to: AwareDatetime | None = None,
 ):
     items = await list_advertisements(
         session,
@@ -74,26 +90,28 @@ async def get_Adv_lst(
         description=description,
         author=author,
         created_at=created_at,
+        created_from=created_from,
+        created_to=created_to,
     )
 
     return [item.to_dict() for item in items]
 
 
-@app.patch('/advertisement/{advertisement_id}', response_model=schemas.UpdateAdvResponse, summary='Update Adv')
-async def update_Adv(
-    advertisement_id: int,
-    update_data: schemas.UpdateAdvRequest,
+@app.patch('/advertisement/{advertisement_id}', response_model=schemas.UpdateAdvertisementResponse, summary='Update advertisement')
+async def patch_advertisement(
+    advertisement_id: ItemId,
+    update_data: schemas.UpdateAdvertisementRequest,
     session: SessionDep,
     current_user: CurrentUserDep
 ):
-    updated_Adv = await update_advertisement(session, advertisement_id, update_data, current_user)
+    advertisement = await update_advertisement(session, advertisement_id, update_data, current_user)
 
-    return schemas.UpdateAdvResponse(**updated_Adv.to_dict())
+    return schemas.UpdateAdvertisementResponse(**advertisement.to_dict())
 
 
-@app.delete('/advertisement/{advertisement_id}', response_model=schemas.OKResponse, summary='Delete adv')
-async def delete_Adv(
-    advertisement_id: int,
+@app.delete('/advertisement/{advertisement_id}', response_model=schemas.OKResponse, summary='Delete advertisement')
+async def remove_advertisement(
+    advertisement_id: ItemId,
     session: SessionDep,
     current_user: CurrentUserDep
 ):
@@ -120,7 +138,7 @@ async def list_users(session: SessionDep, current_user: CurrentUserDep):
 
 
 @app.get("/user/{user_id}", response_model=schemas.GetUserResponse, summary='Get user by ID')
-async def get_user(user_id: int, session: SessionDep):
+async def get_user(user_id: ItemId, session: SessionDep):
     user = await get_item(session, models.User, user_id)
 
     return schemas.GetUserResponse(
@@ -132,7 +150,7 @@ async def get_user(user_id: int, session: SessionDep):
 
 @app.patch("/user/{user_id}", response_model=schemas.GetUserResponse, summary='Update user')
 async def patch_user(
-    user_id: int,
+    user_id: ItemId,
     data: schemas.UpdateUserRequest,
     session: SessionDep,
     current_user: CurrentUserDep,
@@ -148,7 +166,7 @@ async def patch_user(
 
 @app.delete("/user/{user_id}", response_model=schemas.OKResponse, summary='Delete user')
 async def remove_user(
-    user_id: int,
+    user_id: ItemId,
     session: SessionDep,
     current_user: CurrentUserDep,
 ):

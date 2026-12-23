@@ -75,7 +75,7 @@ async def get_item_lst(
 
     conditions = []
 
-    # поиск str.
+    # Поиск по подстроке без учёта регистра
     for column, value in (
         (orm_model.title, title),
         (orm_model.description, description),
@@ -84,7 +84,7 @@ async def get_item_lst(
         if value is not None:
             conditions.append(column.icontains(value, autoescape=True))
 
-    # поиск int, dec.
+    # Точное совпадение
     for column, value in (
         (orm_model.id, id),
         (orm_model.price, price),

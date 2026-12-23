@@ -31,7 +31,6 @@ async def add_advertisement(
     session: SessionDep
 ):
 
-    # Используем сервисную функцию
     new_advertisement = await add_item(session, models.Advertisement, data)
 
     return schemas.CreateAdvertisementResponse(id=new_advertisement.id)
@@ -43,8 +42,6 @@ async def get_advertisement(
     session: SessionDep
 ):
     advertisement = await get_item(session, models.Advertisement, advertisement_id)
-    # Преобразуем ORM модель в словарь и затем в Pydantic схему
-    
     return schemas.GetAdvertisementResponse(**advertisement.to_dict())
 
 
